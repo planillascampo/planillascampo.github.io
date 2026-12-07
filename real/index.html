@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-CPSsSrV4qboWRD2MUAVnRoz83HICQ3oaNasB/fGj/hI=' 'sha256-QxjoYNKekV3fJ4xUvzcVoZTfMFZ5/mt7ef5j6vBjEKY=' 'sha256-Zf+AS0ibDnjDfLkG6SFcBfUYB31PImaB2a5GmGYDjJg=' 'sha256-m3oaO22oU+ldFF4g9T014LcG+s9PUCFGMmYkSiggQCQ=' 'sha256-qDQlADqrYejUnyvQ2hQC/9dQpkVrcDjWUzud3cBvUvA=' 'sha256-N6GH/LBBzts8cUt28mShcBhpKf1xcwz2JjTq7I9iiJc=' 'sha256-6DjQAYoaziZorEy0C6L1HCNn0NDXQ0fXeGwX3pFrj8E='; style-src 'sha256-1xR3BbG9f/fiXHPXWEMG8wbuSvicxDc2I4PQXWDcdFs='; img-src data: blob:; connect-src https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-CPSsSrV4qboWRD2MUAVnRoz83HICQ3oaNasB/fGj/hI=' 'sha256-QxjoYNKekV3fJ4xUvzcVoZTfMFZ5/mt7ef5j6vBjEKY=' 'sha256-TIXEl5G+YgZEqEnXvHqVlg9dG6UYx/JYdCXGx519FnI=' 'sha256-cJvuExbLafK+iGktYBaH3o4IKXnBLRx6cIOIRr8z3cY=' 'sha256-qDQlADqrYejUnyvQ2hQC/9dQpkVrcDjWUzud3cBvUvA=' 'sha256-N6GH/LBBzts8cUt28mShcBhpKf1xcwz2JjTq7I9iiJc=' 'sha256-DNQKEhC90M0I7Af6rvjpZxUaXpaVQTrMDNnFZqDdXJc='; style-src 'sha256-1xR3BbG9f/fiXHPXWEMG8wbuSvicxDc2I4PQXWDcdFs='; img-src data: blob:; connect-src https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <meta name="referrer" content="no-referrer">
@@ -365,13 +365,30 @@ var Util = (function () {
     return (registros || []).filter(function (r) { return r && typeof r === 'object' && r.estado !== 'Anulado'; });
   }
   function vacio(v) { return v === '' || v === null || v === undefined; }
+  function campaniaDelCiclo(hoy) {
+    if (!esFechaISO(String(hoy || '').slice(0, 10))) return null;
+    var a = Number(String(hoy).slice(0, 4)), m = Number(String(hoy).slice(5, 7));
+    var y = m >= 7 ? a : a - 1;
+    function dos(n) { var t = String(n % 100); return t.length < 2 ? '0' + t : t; }
+    return { id: dos(y) + dos(y + 1), nombre: dos(y) + '/' + dos(y + 1), desde: y + '-07-01' };
+  }
+  function campaniaAtrasada(catalogoCampanias, hoy) {
+    var ciclo = campaniaDelCiclo(hoy);
+    if (!ciclo) return null;
+    var filas = (catalogoCampanias || []).filter(function (c) { return c && !vacio(c.id); });
+    var vig = filas.filter(function (c) { return String(c.vigente).trim() === 'Sí'; })[0] || null;
+    var existe = filas.some(function (c) { return String(c.id) === ciclo.id; });
+    if (!vig || String(vig.id) >= ciclo.id) return null;
+    return { ciclo: ciclo, vigente: vig ? { id: String(vig.id), nombre: String(vig.nombre || vig.id) } : null, existe: existe };
+  }
   return {
     fechaISO: fechaISO, fechaHoraISO: fechaHoraISO, esFechaISO: esFechaISO,
     diasEntre: diasEntre, sumarDias: sumarDias, fechaTexto: fechaTexto, fechaHoraTexto: fechaHoraTexto,
     numeroTexto: numeroTexto, kgTexto: kgTexto, aNumero: aNumero,
     normalizar: normalizar, codigo: codigo, patente: patente,
     nuevoId: nuevoId, nuevoToken: nuevoToken,
-    indexar: indexar, sumar: sumar, vigentes: vigentes, vacio: vacio
+    indexar: indexar, sumar: sumar, vigentes: vigentes, vacio: vacio,
+    campaniaDelCiclo: campaniaDelCiclo, campaniaAtrasada: campaniaAtrasada
   };
 })();
 </script>
@@ -697,6 +714,16 @@ var Validaciones = (function () {
             ' y un camión lleva hasta ' + Util.kgTexto(max) + '.');
         }
       });
+    },
+    campania_al_dia: function (f, norm, st) {
+      var ctx = st.contexto || {};
+      var vig = ctx.campania_vigente;
+      var dia = /^\d{4}-\d{2}-\d{2}$/.test(String(norm.fecha || '')) ? String(norm.fecha) : ctx.hoy;
+      var ciclo = Util.campaniaDelCiclo(dia);
+      if (!vig || !vig.id || !ciclo || String(vig.id) >= ciclo.id) return;
+      duda(st, 'campania:vieja', 'fecha', '¿Seguro? Desde el 1/7 empezó la campaña ' + ciclo.nombre + ', pero en el sistema la campaña vigente ' +
+        'sigue siendo la ' + (vig.nombre || vig.id) + '. Lo que cargues va a quedar como ' + (vig.nombre || vig.id) +
+        '. Si está bien, confirmá; si no, avisale a Majo que empiece la campaña nueva.');
     },
     cerrar_silo: function (f, norm, st) {
       if (vacio(norm.silo) || norm.tipo !== 'merma') return;
@@ -2599,7 +2626,8 @@ var ColaCampo = (function () {
   function pMenu() {
     pintar({
       titulo: 'Administración',
-      cuerpo: [el('h1', { texto: 'Hola, ' + A.ini.persona.nombre }), el('p', { clase: 'grande', style: 'font-size:23px', texto: '¿Qué querés hacer?' })].concat(A.ini.acciones.map(function (a) {
+      cuerpo: [el('h1', { texto: 'Hola, ' + A.ini.persona.nombre })].concat(A.ini.sistema ? [A.ini.sistema.vieja ? aviso('amarillo', A.ini.sistema.texto) : el('p', { clase: 'chico', texto: A.ini.sistema.texto })] : [])
+        .concat([el('p', { clase: 'grande', style: 'font-size:23px', texto: '¿Qué querés hacer?' })]).concat(A.ini.acciones.map(function (a) {
         return opcion(a.texto, '', false, function () { A.accion = a.id; empezar(); });
       })).concat(A.ini.acciones.length ? [] : [aviso('amarillo', 'Con este link no hay nada para hacer.' + (String(A.ini.persona.nombre || '').toLowerCase() === C.contacto().toLowerCase() ? '' : ' Pedíselo a ' + C.contacto() + '.'))]),
       atras: function () {   }
